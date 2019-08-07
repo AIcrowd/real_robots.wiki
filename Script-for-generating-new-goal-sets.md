@@ -1,13 +1,13 @@
 ```
 import numpy as np
-import real_robots
 from real_robots.envs import Goal
 import gym
 import matplotlib.pyplot as plt
-import os
 import math
-from sklearn.metrics import pairwise_distances 
-from tqdm.auto import tqdm
+from sklearn.metrics import pairwise_distances
+
+basePosition = None
+
 
 def runEnv(env, max_t=1000):
     reward = 0
@@ -33,7 +33,7 @@ def runEnv(env, max_t=1000):
             maxPosDiff = max(maxPosDiff, posDiff)
             maxOrientDiff = max(maxOrientDiff, orientDiff)
 
-        if maxPosDiff < 0.0001 and maxOrientDiff < 0.001 and t > 10: 
+        if maxPosDiff < 0.0001 and maxOrientDiff < 0.001 and t > 10:
             stable += 1
         else:
             stable = 0
@@ -42,35 +42,34 @@ def runEnv(env, max_t=1000):
             still = True
             break
 
-           
-
     pos_dict = {}
     for obj in objects:
         pos_dict[obj] = env.get_obj_pose(obj)
 
     print("Exiting environment after {} timesteps..".format(t))
     if not still:
-        print("Failed because maxPosDiff:{:.6f}, maxOrientDiff:{:.6f}".format(maxPosDiff, maxOrientDiff))
+        print("Failed because maxPosDiff:{:.6f},"
+              "maxOrientDiff:{:.6f}".format(maxPosDiff, maxOrientDiff))
 
     return observation['retina'], pos_dict, not still, t
 
 
 class Position:
-    def __init__(self, start_state=None,
-            fixed_state=None, retina=None):
+    def __init__(self, start_state=None, fixed_state=None, retina=None):
         self.start_state = start_state
         self.fixed_state = fixed_state
         self.retina = retina
 
-def generatePosition(env, obj, fixed = False, tablePlane=None):
+
+def generatePosition(env, obj, fixed=False, tablePlane=None):
     if tablePlane is None:
         min_x = -.2
         max_x = .2
     elif tablePlane:
         min_x = -.2
-        max_x = .1 #0.05 real, .1 prudent
+        max_x = .1  # 0.05 real, .1 prudent
     else:
-        min_x = 0  #0.05 mustard
+        min_x = 0  # 0.05 mustard
         max_x = .2
 
     min_y = -.5
@@ -84,23 +83,23 @@ def generatePosition(env, obj, fixed = False, tablePlane=None):
         orientation = basePosition[obj][3:]
     else:
         orientation = (np.random.rand(3)*math.pi*2).tolist()
-        orientation = env._p.getQuaternionFromEuler(orientation)  
+        orientation = env._p.getQuaternionFromEuler(orientation)
 
-    pose = [x,y,z] + np.array(orientation).tolist()
+    pose = [x, y, z] + np.array(orientation).tolist()
+    return pose
 
-    return pose 
 
 def generateRealPosition(env, startPositions):
-        env.reset()
-        runEnv(env)       
-        #Generate Images    
-        for obj in startPositions:
-            pos = startPositions[obj]
-            env.robot.object_bodies[obj].reset_pose(pos[:3], pos[3:])
+    env.reset()
+    runEnv(env)
+    # Generate Images
+    for obj in startPositions:
+        pos = startPositions[obj]
+        env.robot.object_bodies[obj].reset_pose(pos[:3], pos[3:])
 
-        actual_image, actual_position, failed, it = runEnv(env)
+    actual_image, actual_position, failed, it = runEnv(env)
 
-        return actual_image, actual_position, failed, it
+    return actual_image, actual_position, failed, it
 
 
 def checkSeparation(state):
@@ -110,60 +109,67 @@ def checkSeparation(state):
     return clearance
 
 
-def drawPosition(env, fixedOrientation=False, fixedObjects = [], fixedPositions = None, minSeparation = 0, objOnTable = None):
+def drawPosition(env, fixedOrientation=False, fixedObjects=[],
+                 fixedPositions=None, minSeparation=0, objOnTable=None):
 
     failed = True
     while failed:
-        objects = env.robot.used_objects[1:] #skip 1st object, i.e the table
-        #print("Draw position for objects: {}".format(objects))
+        # skip 1st object, i.e the table
+        objects = env.robot.used_objects[1:]
 
         position = Position()
         startPositions = {}
-        
+
         for obj in fixedObjects:
             startPositions[obj] = fixedPositions[obj]
 
         for obj in objects:
-                if obj in fixedObjects:
-                    continue
-                while True:
-                    table = None
-                    if objOnTable is not None:
-                        if obj in objOnTable:
-                            table = objOnTable[obj]
-                    startPose = generatePosition(env, obj, fixedOrientation, tablePlane=table)
-                    startPositions[obj] = startPose
-                    if len(startPositions) == 1:
-                        break
-                    clearance = checkSeparation(startPositions)
-                    if clearance >= minSeparation:
-                        break
-                    print("Failed minimum separation ({}), draw again {}..".format(clearance, obj))
-        
-        actual_image, actual_position, failed, it = generateRealPosition(env, startPositions)
+            if obj in fixedObjects:
+                continue
+            while True:
+                table = None
+                if objOnTable is not None:
+                    if obj in objOnTable:
+                        table = objOnTable[obj]
+                startPose = generatePosition(env, obj,
+                                             fixedOrientation,
+                                             tablePlane=table)
+                startPositions[obj] = startPose
+                if len(startPositions) == 1:
+                    break
+                clearance = checkSeparation(startPositions)
+                if clearance >= minSeparation:
+                    break
+                print("Failed minimum separation ({}), draw again {}.."
+                      .format(clearance, obj))
+
+        (a, p, f, it) = generateRealPosition(env, startPositions)
+        actual_image = a
+        actual_position = p
+        failed = f
 
         if failed:
             print("Position failed image generation...")
             continue
 
-
-        clearance = checkSeparation(actual_position)  
-        if clearance < minSeparation:  
+        clearance = checkSeparation(actual_position)
+        if clearance < minSeparation:
             failed = True
-            print("Failed minimum separation ({}) after real generation, draw again everything..".format(clearance))     
+            print("Failed minimum separation ({}) after real generation, "
+                  "draw again everything..".format(clearance))
             continue
-        
 
         if fixedOrientation:
             for obj in objects:
                 q1 = startPositions[obj][3:]
                 q2 = actual_position[obj][3:]
-                orientDiff = min(np.linalg.norm(q1 - q2), np.linalg.norm(q1+q2))
-                failed = failed or orientDiff > 0.041 #TODO CHECK This...getting larger and larger
+                orientDiff = min(np.linalg.norm(q1 - q2),
+                                 np.linalg.norm(q1+q2))
+                # TODO CHECK This - we had to rise it many times
+                failed = failed or orientDiff > 0.041
                 if failed:
-                    print("{} changed orientation by {}".format(obj, orientDiff))
-                    #print(startPositions[obj][3:])
-                    #print(actual_position[obj][3:])
+                    print("{} changed orientation by {}"
+                          .format(obj, orientDiff))
                     break
                 else:
                     print("{} kept orientation.".format(obj))
@@ -173,13 +179,15 @@ def drawPosition(env, fixedOrientation=False, fixedObjects = [], fixedPositions 
                 continue
 
         for obj in fixedObjects:
-            posDiff = np.linalg.norm(startPositions[obj][:3] - actual_position[obj][:3])
+            posDiff = np.linalg.norm(startPositions[obj][:3] -
+                                     actual_position[obj][:3])
             q1 = startPositions[obj][3:]
             q2 = actual_position[obj][3:]
             orientDiff = min(np.linalg.norm(q1 - q2), np.linalg.norm(q1+q2))
             failed = failed or posDiff > 0.002 or orientDiff > 0.041
             if failed:
-                print("{} changed pos by {} and orientation by {}".format(obj, posDiff, orientDiff))
+                print("{} changed pos by {} and orientation by {}"
+                      .format(obj, posDiff, orientDiff))
                 print(startPositions[obj])
                 print(actual_position[obj])
                 break
@@ -188,38 +196,30 @@ def drawPosition(env, fixedOrientation=False, fixedObjects = [], fixedPositions 
             print("Position failed to keep objects fixed...")
             continue
 
-        
-
     position.start_state = startPositions
     position.fixed_state = actual_position
     position.retina = actual_image
 
-
-  
     return position
-
-
-
 
 
 def checkRepeatability(env, goals):
     for goal in goals:
-        actual_image, actual_position, failed, it = generateRealPosition(env, goal.initial_state)
+        _, pos, failed, _ = generateRealPosition(env, goal.initial_state)
         objects = [o for o in goal.initial_state]
-        p0 = np.vstack([goal.initial_state[o] for o in objects])   
-        p1 = np.vstack([actual_position[o] for o in objects])   
-        diff = np.linalg.norm(p1-p0)
-        #print(p0)
-        #print(p1)
-        print("Replicated diff:{}".format(diff))
+        p0 = np.vstack([goal.initial_state[o] for o in objects])
+        p1 = np.vstack([pos[o] for o in objects])
+        diffPos = np.linalg.norm(p1[:, :3]-p0[:, :3])
+        diffOr = np.linalg.norm(p1[:, 3:]-p0[:, 3:])
+
+        print("Replicated diffPos:{} diffOr:{}".format(diffPos, diffOr))
         if failed:
             print("*****************FAILED************!!!!")
             return 1000000
-    return diff
+    return diffPos, diffOr
 
 
-
-def isOnShelf(obj,state):
+def isOnShelf(obj, state):
     z = state[obj][2]
     if obj == 'cube' and z > 0.55:
         return True
@@ -230,8 +230,9 @@ def isOnShelf(obj,state):
     if obj == 'mustard' and z > 0.545:
         return True
     return False
-    
-def isOnTable(obj,state):
+
+
+def isOnTable(obj, state):
     z = state[obj][2]
     if obj == 'cube' and z < 0.48:
         return True
@@ -239,24 +240,24 @@ def isOnTable(obj,state):
         return True
     if obj == 'tomato' and z < 0.49:
         return True
-    if obj == 'mustard' and z < 0.48: ##TODO TO BE CHECKED
+    if obj == 'mustard' and z < 0.48:  # TODO TO BE CHECKED
         return True
     return False
 
 
 def generateGoal2D(env, n_objects):
-    
-    print("Generating GOAL2D with {} object(s) moving..".format(n_objects))
 
+    print("Generating GOAL2D with {} object(s) moving..".format(n_objects))
 
     objects = env.robot.used_objects[1:]
     objOnTable = {}
     for obj in objects:
-        objOnTable[obj]=True
+        objOnTable[obj] = True
 
     found = False
     while not(found):
-        initial = drawPosition(env,fixedOrientation = True,minSeparation=0.15,objOnTable=objOnTable)
+        initial = drawPosition(env, fixedOrientation=True,
+                               minSeparation=0.15, objOnTable=objOnTable)
         found = True
 
         for obj in objects:
@@ -264,18 +265,21 @@ def generateGoal2D(env, n_objects):
                 found = False
                 print("{} is not on table...".format(obj))
 
-
     found = False
     while not(found):
         if n_objects == 1:
-            fix_objs = ['tomato','mustard']
-            final = drawPosition(env,fixedPositions=initial.fixed_state, fixedObjects=fix_objs, fixedOrientation = True,minSeparation=0.15,objOnTable=objOnTable)
+            fix_objs = ['tomato', 'mustard']
+            final = drawPosition(env, fixedPositions=initial.fixed_state,
+                                 fixedObjects=fix_objs, fixedOrientation=True,
+                                 minSeparation=0.15, objOnTable=objOnTable)
         elif n_objects == 2:
             fix_objs = ['mustard']
-            final = drawPosition(env,fixedPositions=initial.fixed_state, fixedObjects=fix_objs, fixedOrientation = True,minSeparation=0.15,objOnTable=objOnTable)
+            final = drawPosition(env, fixedPositions=initial.fixed_state,
+                                 fixedObjects=fix_objs, fixedOrientation=True,
+                                 minSeparation=0.15, objOnTable=objOnTable)
         else:
-            final = drawPosition(env,fixedOrientation = True,minSeparation=0.15,objOnTable=objOnTable)
-
+            final = drawPosition(env, fixedOrientation=True,
+                                 minSeparation=0.15, objOnTable=objOnTable)
 
         found = True
 
@@ -288,36 +292,43 @@ def generateGoal2D(env, n_objects):
     goal = Goal()
     goal.challenge = '2D'
     goal.subtype = str(n_objects)
-    goal.initial_state = initial.fixed_state 
-    goal.final_state = final.fixed_state 
+    goal.initial_state = initial.fixed_state
+    goal.final_state = final.fixed_state
     goal.retina_before = initial.retina
     goal.retina = final.retina
-    
-    print("SUCCESSFULL generation of GOAL2D with {} object(s)!!!!".format(n_objects))
+
+    print("SUCCESSFULL generation of GOAL2D with {} object(s)!!!!"
+          .format(n_objects))
 
     return goal
+
 
 def generateGoal25D(env, n_objects):
     print("Generating GOAL2.5D with {} object(s) moving..".format(n_objects))
 
-    initial = drawPosition(env,fixedOrientation = True,minSeparation=0.15)
+    initial = drawPosition(env, fixedOrientation=True, minSeparation=0.15)
 
     objects = env.robot.used_objects[1:]
     objOnTable = {}
     for obj in objects:
-        objOnTable[obj]=not(isOnTable(obj, initial.fixed_state))
+        objOnTable[obj] = not(isOnTable(obj, initial.fixed_state))
 
     found = False
     while not(found):
         fix_objs = []
         if n_objects == 1:
-            fix_objs = ['tomato','mustard']
-            final = drawPosition(env,fixedPositions=initial.fixed_state, fixedObjects=fix_objs, fixedOrientation = True,minSeparation=0.15,objOnTable=objOnTable)
+            fix_objs = ['tomato', 'mustard']
+            final = drawPosition(env, fixedPositions=initial.fixed_state,
+                                 fixedObjects=fix_objs, fixedOrientation=True,
+                                 minSeparation=0.15, objOnTable=objOnTable)
         elif n_objects == 2:
             fix_objs = ['mustard']
-            final = drawPosition(env,fixedPositions=initial.fixed_state, fixedObjects=fix_objs, fixedOrientation = True,minSeparation=0.15,objOnTable=objOnTable)
+            final = drawPosition(env, fixedPositions=initial.fixed_state,
+                                 fixedObjects=fix_objs, fixedOrientation=True,
+                                 minSeparation=0.15, objOnTable=objOnTable)
         else:
-            final = drawPosition(env,fixedOrientation = True,minSeparation=0.15,objOnTable=objOnTable)
+            final = drawPosition(env, fixedOrientation=True,
+                                 minSeparation=0.15, objOnTable=objOnTable)
 
         found = True
         for obj in objects:
@@ -327,17 +338,19 @@ def generateGoal25D(env, n_objects):
             isNowOnTable = isOnTable(obj, final.fixed_state)
             if not(wasOnTable ^ isNowOnTable):
                 found = False
-                print("{} failed to move from shelf to table ({}-{})".format(obj, wasOnTable, isNowOnTable))
+                print("{} failed to move from shelf to table ({}-{})"
+                      .format(obj, wasOnTable, isNowOnTable))
 
     goal = Goal()
     goal.challenge = '2.5D'
     goal.subtype = str(n_objects)
-    goal.initial_state = initial.fixed_state 
-    goal.final_state = final.fixed_state 
+    goal.initial_state = initial.fixed_state
+    goal.final_state = final.fixed_state
     goal.retina_before = initial.retina
     goal.retina = final.retina
-    
-    print("SUCCESSFULL generation of GOAL25D with {} object(s)!!!!".format(n_objects))
+
+    print("SUCCESSFULL generation of GOAL25D with {} object(s)!!!!"
+          .format(n_objects))
 
     return goal
 
@@ -348,44 +361,52 @@ def generateGoal3D(env):
 
     found = False
     while not(found):
-        initial = drawPosition(env, fixedOrientation = False)
+        initial = drawPosition(env, fixedOrientation=False)
         found = True
-
 
     found = False
     while not(found):
-        final = drawPosition(env, fixedOrientation = False)
+        final = drawPosition(env, fixedOrientation=False)
         found = True
 
     goal = Goal()
     goal.challenge = '3D'
     goal.subtype = '3'
-    goal.initial_state = initial.fixed_state 
-    goal.final_state = final.fixed_state 
+    goal.initial_state = initial.fixed_state
+    goal.final_state = final.fixed_state
     goal.retina_before = initial.retina
     goal.retina = final.retina
-    
+
     print("SUCCESSFULL generation of GOAL3D!!!!")
 
     return goal
 
 
-
-if __name__=="__main__":
-
+def main():
     import argparse
-    parser = argparse.ArgumentParser(description='Generate goals for the REAL Competition.')
-    parser.add_argument('--seed', metavar='seed', type=int, nargs=1, help='seed')
-    parser.add_argument('--n1', metavar='n1', type=int, nargs=1, help='# of 2D Goals with 1 moving object')
-    parser.add_argument('--n2', metavar='n2', type=int, nargs=1, help='# of 2D Goals with 2 moving objects')
-    parser.add_argument('--n3', metavar='n3', type=int, nargs=1, help='# of 2D Goals with 3 moving objects')
-    parser.add_argument('--n4', metavar='n4', type=int, nargs=1, help='# of 2.5D Goals with 1 moving object')
-    parser.add_argument('--n5', metavar='n5', type=int, nargs=1, help='# of 2.5D Goals with 2 moving objects')
-    parser.add_argument('--n6', metavar='n6', type=int, nargs=1, help='# of 2.5D Goals with 3 moving objects')
-    parser.add_argument('--n7', metavar='n7', type=int, nargs=1, help='# of 3D Goals')
+    parser = argparse.ArgumentParser(
+             description='Generate goals for the REAL Competition.')
+
+    parser.add_argument('seed', metavar='seed', type=int, nargs=1, help='seed')
+    parser.add_argument('n1', metavar='n1', type=int, nargs=1,
+                        help='# of 2D Goals with 1 moving object')
+    parser.add_argument('n2', metavar='n2', type=int, nargs=1,
+                        help='# of 2D Goals with 2 moving objects')
+    parser.add_argument('n3', metavar='n3', type=int, nargs=1,
+                        help='# of 2D Goals with 3 moving objects')
+    parser.add_argument('n4', metavar='n4', type=int, nargs=1,
+                        help='# of 2.5D Goals with 1 moving object')
+    parser.add_argument('n5', metavar='n5', type=int, nargs=1,
+                        help='# of 2.5D Goals with 2 moving objects')
+    parser.add_argument('n6', metavar='n6', type=int, nargs=1,
+                        help='# of 2.5D Goals with 3 moving objects')
+    parser.add_argument('n7', metavar='n7', type=int, nargs=1,
+                        help='# of 3D Goals')
     args = parser.parse_args()
 
     seed = args.seed[0]
+
+    np.random.seed(seed)
 
     allgoals = []
     n1 = args.n1[0]
@@ -398,18 +419,18 @@ if __name__=="__main__":
 
     n7 = args.n7[0]
 
-
     env = gym.make('REALRobot-v0')
-    env.render('human')
-    observation = env.reset()  
+    env.reset()
     pos = env.robot.object_poses['mustard'][:]
     pos[2] = 0.41
     orient = env._p.getQuaternionFromEuler(pos[3:])
     env.robot.object_bodies['mustard'].reset_pose(pos[:3], orient)
-    _, basePosition, _, _ =runEnv(env)    
+    global basePosition
+    _, basePosition, _, _ = runEnv(env)
 
+    # In these for loops, we could add some progress bar...
     for _ in range(n1):
-        allgoals += [generateGoal2D(env, 1)] #In these for loops, we could add some progress bar...
+        allgoals += [generateGoal2D(env, 1)]
     for _ in range(n2):
         allgoals += [generateGoal2D(env, 2)]
     for _ in range(n3):
@@ -423,20 +444,45 @@ if __name__=="__main__":
     for _ in range(n7):
         allgoals += [generateGoal3D(env)]
 
+    np.save('allgoals{}-{}-{}-{}-{}-{}-{}-{}.npy'
+            .format(seed, n1, n2, n3, n4, n5, n6, n7), allgoals)
 
-    np.save('allgoals{}-{}-{}-{}-{}-{}-{}-{}.npy'.format(seed,n1,n2,n3,n4,n5,n6,n7),allgoals)
+    checkRepeatability(env, allgoals)
 
-    #checkRepeatability(env,allgoals)
-
-    if False: #WARNING: If true, opens a lots of windows...each window displays one of the generated goals
+    # WARNING: If true, opens a lots of windows...
+    # each window displays one of the generated goals
+    if False:
         for goal in allgoals[:]:
-            fig, axes = plt.subplots(1,2)
+            fig, axes = plt.subplots(1, 2)
             axes[0].imshow(goal.retina_before)
             axes[1].imshow(goal.retina)
             fig.suptitle(goal.challenge+str(goal.subtype))
         plt.show()
+
+
+if __name__ == "__main__":
+    main()
 ```
 
+
 ```
-time python generate_goals.py --seed 1 --n1 1 --n2 1 --n3 1 --n4 1 --n5 1 --n6 1 --n7 1
+usage: generate_goals.py [-h] seed n1 n2 n3 n4 n5 n6 n7
+       e.g. python generate_goals.py 72 50 50 50 50 50 50 50
+       The above example will generate 350 goals, 50 per subtype
+       using the seed 72.
+
+Generate goals for the REAL Competition.
+
+positional arguments:
+  seed        seed
+  n1          # of 2D Goals with 1 moving object
+  n2          # of 2D Goals with 2 moving objects
+  n3          # of 2D Goals with 3 moving objects
+  n4          # of 2.5D Goals with 1 moving object
+  n5          # of 2.5D Goals with 2 moving objects
+  n6          # of 2.5D Goals with 3 moving objects
+  n7          # of 3D Goals
+
+optional arguments:
+  -h, --help  show this help message and exit
 ```
