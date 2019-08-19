@@ -5,8 +5,9 @@ Usage: generate_goals.py [OPTIONS]
 
   Generates the specified number of goals and saves them in a file.
 
-  The file is called allgoals{}-{}-{}-{}-{}-{}-{}-{}.npy where enclosed
-  brackets are replaced with the supplied options (seed, n1...n7) or 0.
+  The file is called goals-s{}-{}-{}-{}-{}-{}-{}-{}.npy.npz
+  where enclosed brackets are replaced with the
+  supplied options (seed, n1...n7) or 0.
 
 Options:
   --seed INTEGER  Generate goals using this SEED for numpy.random
